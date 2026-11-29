@@ -7,6 +7,15 @@ import datetime
 # --- 1. PAGE CONFIGURATION ---
 st.set_page_config(page_title="Executive Performance Dashboard", layout="wide")
 
+# Palet warna untuk best practice visualisasi bar chart
+HIGHLIGHT_COLOR = "#15539c"  # Biru tua untuk menyoroti nilai fokus utama
+MUTED_COLOR = "#c6d6e8"      # Biru pucat lembut untuk nilai lainnya
+
+def get_bar_colors(series, mode="max", highlight=HIGHLIGHT_COLOR, muted=MUTED_COLOR):
+    """Mengembalikan daftar warna dengan kontras tinggi pada nilai tertinggi ('max') atau terendah ('min')."""
+    target_val = series.min() if mode == "min" else series.max()
+    return [highlight if val == target_val else muted for val in series]
+
 # --- 2. DATA LOADING (CACHED) ---
 @st.cache_data
 def load_data():
@@ -127,6 +136,7 @@ if not filtered_orders.empty:
         f"• **Logistik:** Tingkat keterlambatan pengiriman barang berada di persentase {delay_rate:.1f}%."
     )
 else:
+    delivered_orders = pd.DataFrame()
     st.sidebar.warning("Tidak ada data transaksi pada rentang filter yang dipilih.")
 
 
@@ -171,7 +181,7 @@ tab1, tab2, tab3 = st.tabs(["Performa Kategori Produk", "Preferensi Pembayaran",
 with tab1:
     st.subheader("Performa Pendapatan Kategori Produk Tertinggi vs Terendah")
     
-    q2_df = pd.merge(items, delivered_orders[['order_id']], on='order_id', how='inner')
+    q2_df = pd.merge(items, delivered_orders[['order_id']], on='order_id', how='inner') if not delivered_orders.empty else pd.DataFrame()
     if not q2_df.empty:
         q2_df = pd.merge(q2_df, products, on='product_id', how='left')
         q2_df = pd.merge(q2_df, translation, on='product_category_name', how='left')
@@ -182,21 +192,21 @@ with tab1:
         
         col1, col2 = st.columns(2)
         
-        # Grafik Top 5
+        # Grafik Top 5 (Menyoroti pendapatan tertinggi)
         top_5_cat = cat_sales.sort_values(by='revenue', ascending=True).tail(5)
         text_top = top_5_cat['revenue'].apply(lambda x: f"{x:,.0f} BRL")
         
         fig_top5 = px.bar(top_5_cat, x='revenue', y='category', orientation='h', text=text_top, title="5 Kategori Produk Terlaris")
-        fig_top5.update_traces(marker_color='#1f77b4', textposition='auto')
+        fig_top5.update_traces(marker_color=get_bar_colors(top_5_cat['revenue'], mode="max"), textposition='auto')
         fig_top5.update_layout(xaxis_title="Total Revenue (BRL)", yaxis_title="", plot_bgcolor='rgba(0,0,0,0)', margin=dict(r=50))
         col1.plotly_chart(fig_top5, use_container_width=True)
         
-        # Grafik Bottom 5
+        # Grafik Bottom 5 (Menyoroti pendapatan terendah)
         bottom_5_cat = cat_sales.sort_values(by='revenue', ascending=False).tail(5) 
         text_bot = bottom_5_cat['revenue'].apply(lambda x: f"{x:,.0f} BRL")
         
         fig_bot5 = px.bar(bottom_5_cat, x='revenue', y='category', orientation='h', text=text_bot, title="5 Kategori Produk Paling Sepi")
-        fig_bot5.update_traces(marker_color='#1f77b4', textposition='auto')
+        fig_bot5.update_traces(marker_color=get_bar_colors(bottom_5_cat['revenue'], mode="min"), textposition='auto')
         fig_bot5.update_layout(yaxis={'side': 'right'}, xaxis_title="Total Revenue (BRL)", yaxis_title="", xaxis=dict(autorange="reversed"), plot_bgcolor='rgba(0,0,0,0)', margin=dict(l=50))
         col2.plotly_chart(fig_bot5, use_container_width=True)
     else:
@@ -220,12 +230,13 @@ with tab2:
         
         col1, col2 = st.columns(2)
         fig_pay_vol = px.bar(pay_summary, x='payment_type', y='total_transactions', text_auto='.2s', title="Total Transaksi per Metode")
-        fig_pay_vol.update_traces(marker_color='#1f77b4') 
+        fig_pay_vol.update_traces(marker_color=get_bar_colors(pay_summary['total_transactions'], mode="max")) 
         fig_pay_vol.update_layout(xaxis_title="Metode Pembayaran", yaxis_title="Jumlah Transaksi", plot_bgcolor='rgba(0,0,0,0)')
         col1.plotly_chart(fig_pay_vol, use_container_width=True)
         
-        fig_pay_aov = px.bar(pay_summary.sort_values('avg_payment_value', ascending=False), x='payment_type', y='avg_payment_value', text_auto='.2f', title="Rata-rata Nilai Transaksi per Metode")
-        fig_pay_aov.update_traces(marker_color='#1f77b4') 
+        pay_aov_df = pay_summary.sort_values('avg_payment_value', ascending=False)
+        fig_pay_aov = px.bar(pay_aov_df, x='payment_type', y='avg_payment_value', text_auto='.2f', title="Rata-rata Nilai Transaksi per Metode")
+        fig_pay_aov.update_traces(marker_color=get_bar_colors(pay_aov_df['avg_payment_value'], mode="max")) 
         fig_pay_aov.update_layout(xaxis_title="Metode Pembayaran", yaxis_title="Rata-rata Nilai (BRL)", plot_bgcolor='rgba(0,0,0,0)')
         col2.plotly_chart(fig_pay_aov, use_container_width=True)
     else:
@@ -256,17 +267,17 @@ with tab3:
             delay_summary['label_text'] = delay_summary.apply(lambda x: f"{x['review_score']:.2f}<br>(Vol: {x['total_orders']:,})", axis=1)
             
             fig_delay = px.bar(delay_summary, x='status_pengiriman', y='review_score', text='label_text', title="Rata-rata Skor Ulasan: Tepat Waktu vs Terlambat")
-            fig_delay.update_traces(marker_color='#1f77b4', textposition='inside', textfont=dict(color='white'))
+            fig_delay.update_traces(marker_color=get_bar_colors(delay_summary['review_score'], mode="max"), textposition='inside')
             fig_delay.update_layout(yaxis_range=[0, 5], xaxis_title="Status Pengiriman", yaxis_title="Rata-rata Skor (1-5)", plot_bgcolor='rgba(0,0,0,0)')
             col1.plotly_chart(fig_delay, use_container_width=True)
             
             with col2:
                 st.markdown("<br><br>", unsafe_allow_html=True)
                 st.info(
-        "**Strategic Insight & Business Action:**\n\n"
-        "• **Manajemen Ekspektasi (*Dynamic ETA*):** Kalibrasi ulang algoritma estimasi pengiriman di aplikasi dengan menambahkan *buffer* waktu 1-2 hari agar metrik keterlambatan menurun secara sistem.\n\n"
-        "• **Service Recovery Strategy:** Implementasikan sistem otomatis yang mengirimkan permohonan maaf beserta *voucher* kompensasi (misal: gratis ongkir) tepat saat resi terdeteksi terlambat, guna meredam kekecewaan sebelum pelanggan memberikan ulasan bintang 1."
-    )
+                    "**Strategic Insight & Business Action:**\n\n"
+                    "• **Manajemen Ekspektasi (*Dynamic ETA*):** Kalibrasi ulang algoritma estimasi pengiriman di aplikasi dengan menambahkan *buffer* waktu 1-2 hari agar metrik keterlambatan menurun secara sistem.\n\n"
+                    "• **Service Recovery Strategy:** Implementasikan sistem otomatis yang mengirimkan permohonan maaf beserta *voucher* kompensasi (misal: gratis ongkir) tepat saat resi terdeteksi terlambat, guna meredam kekecewaan sebelum pelanggan memberikan ulasan bintang 1."
+                )
         else:
             st.warning("Data ulasan tidak mencukupi pada rentang tanggal & lokasi terpilih.")
     else:
